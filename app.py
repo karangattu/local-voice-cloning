@@ -70,9 +70,10 @@ from src.audio_utils import (
     trim_silence,
 )
 from src.cloner import (
-    ENGINE_NAME,
+    DEFAULT_ENGINE,
     ENGINES,
     MAX_REFERENCE_SECONDS,
+    REVERB_LANGUAGES,
     get_shared_cloner,
     unload_shared_cloners,
 )
@@ -833,12 +834,12 @@ app_ui = ui.page_fluid(
                         ui.div(
                             {"class": "delivery-controls"},
                             ui.input_select(
-                                "engine", "Voice engine", choices=ENGINES, selected="qwen"
+                                "engine", "Voice engine", choices=ENGINES, selected=DEFAULT_ENGINE
                             ),
                             ui.div(
                                 {
                                     "class": "quality-options",
-                                    "title": "High fidelity prioritizes quality. Fast draft uses a smaller Qwen model, fewer OmniVoice steps, or Chatterbox-Turbo.",
+                                    "title": "High fidelity uses BF16/FP16 or 32 diffusion steps; Fast draft uses 8-bit, 16 steps, or Chatterbox-Turbo (ZONOS3-Mini uses one unified checkpoint).",
                                 },
                                 ui.input_radio_buttons(
                                     "quality",
@@ -849,6 +850,18 @@ app_ui = ui.page_fluid(
                                     },
                                     selected="high",
                                     inline=True,
+                                ),
+                            ),
+                            ui.panel_conditional(
+                                "input.engine === 'reverb'",
+                                ui.input_select(
+                                    "reverb_language",
+                                    "Output language",
+                                    choices={
+                                        lang: ("Auto detect" if lang == "auto" else lang)
+                                        for lang in REVERB_LANGUAGES
+                                    },
+                                    selected="auto",
                                 ),
                             ),
                             ui.panel_conditional(
@@ -907,9 +920,25 @@ app_ui = ui.page_fluid(
                             ),
                         ),
                         ui.panel_conditional(
+                            "input.engine === 'zonos3'",
+                            ui.p(
+                                "ZONOS3-Mini clones voices at 44.1 kHz across 43 languages without needing a reference transcript. "
+                                "Downloads automatically on first use.",
+                                class_="engine-note",
+                            ),
+                        ),
+                        ui.panel_conditional(
+                            "input.engine === 'reverb'",
+                            ui.p(
+                                "Reverb-TTS supports English, German, French, Spanish, Italian, Polish, and Portuguese on Apple MLX. "
+                                "Downloads automatically on first use; a 3 to 12 second clip with a matching transcript works best.",
+                                class_="engine-note",
+                            ),
+                        ),
+                        ui.panel_conditional(
                             "input.engine === 'omnivoice'",
                             ui.p(
-                                "OmniVoice supports more than 600 languages. The first use downloads its model. "
+                                "OmniVoice supports more than 600 languages on Apple MLX. The first use downloads its model. "
                                 "A reference of 3 to 10 seconds gives the best result.",
                                 class_="engine-note",
                             ),
@@ -917,9 +946,9 @@ app_ui = ui.page_fluid(
                         ui.panel_conditional(
                             "input.engine === 'chatterbox'",
                             ui.p(
-                                "Chatterbox clones English voices; High fidelity uses the full model "
+                                "Chatterbox clones English voices on Apple MLX; High fidelity uses the full model "
                                 "and Fast draft uses Chatterbox-Turbo. The first use downloads its model. "
-                                "A reference of 5 to 20 seconds gives the best result.",
+                                "Use a reference clip longer than 5 seconds (6 to 12 seconds works best).",
                                 class_="engine-note",
                             ),
                         ),
@@ -982,6 +1011,10 @@ def estimate_speech_duration_seconds(text: str) -> float:
 
 # Seconds of work per second of audio on an M-series Mac, measured with warm models.
 GENERATION_SECONDS_PER_AUDIO_SECOND = {
+    ("zonos3", "high"): 0.4,
+    ("zonos3", "fast"): 0.4,
+    ("reverb", "high"): 0.7,
+    ("reverb", "fast"): 0.4,
     ("qwen", "high"): 1.5,
     ("qwen", "fast"): 1.0,
     ("omnivoice", "high"): 1.0,
@@ -1494,13 +1527,18 @@ def server(input, output, session):
     @render.ui
     def engine_badge():
         quality = input.quality() if input.quality() else "high"
-        engine = input.engine() or "qwen"
-        label = "BF16" if quality == "high" else "8-bit"
-        title = f"{ENGINE_NAME} · {label} · Apple MLX"
-        if engine == "omnivoice":
-            title = f"OmniVoice · {32 if quality == 'high' else 16} steps · PyTorch"
+        engine = input.engine() or DEFAULT_ENGINE
+        if engine == "zonos3":
+            title = "ZONOS3-Mini · 44.1 kHz · Apple MLX"
+        elif engine == "reverb":
+            title = f"Reverb-TTS · {32 if quality == 'high' else 16} steps · Apple MLX"
+        elif engine == "omnivoice":
+            title = f"OmniVoice · {32 if quality == 'high' else 16} steps · Apple MLX"
         elif engine == "chatterbox":
-            title = f"Chatterbox · {'full' if quality == 'high' else 'Turbo'} · PyTorch"
+            title = f"Chatterbox · {'full' if quality == 'high' else 'Turbo'} · Apple MLX"
+        else:
+            label = "BF16" if quality == "high" else "8-bit"
+            title = f"{ENGINES['qwen']} · {label} · Apple MLX"
         return ui.div(
             {"class": "engine-pill", "title": title},
             icon_svg("microchip"),
@@ -1522,7 +1560,7 @@ def server(input, output, session):
             return "Add a script to begin"
         low, high = estimate_generation_seconds(
             seconds,
-            input.engine() or "qwen",
+            input.engine() or DEFAULT_ENGINE,
             input.quality() or "high",
             int(input.takes_per_line() or 1),
         )
@@ -2073,7 +2111,10 @@ def server(input, output, session):
             else None,
             ui.div(
                 {"class": "transcript-footer"},
-                ui.span("Passes to voice cloner", class_="transcript-status"),
+                ui.span(
+                    "Used by Reverb, Qwen, and OmniVoice (optional for ZONOS3-Mini and Chatterbox)",
+                    class_="transcript-status",
+                ),
             ),
         )
 
@@ -2123,10 +2164,20 @@ def server(input, output, session):
 
         ref_text = ref_transcript_value().strip()
         speed = float(input.synthesis_speed() or 1.0)
+        engine = input.engine() or DEFAULT_ENGINE
+        if engine == "omnivoice":
+            selected_language = input.omni_language() or "auto"
+        elif engine == "reverb":
+            selected_language = input.reverb_language() or "auto"
+        elif engine == "qwen":
+            selected_language = input.language() or "auto"
+        else:
+            selected_language = "auto"
+
         generation_request.set(
             {
                 "voice": Path(ref[1]).stem,
-                "engine": input.engine() or "qwen",
+                "engine": engine,
                 "quality": input.quality() or "high",
                 "speed": speed,
                 "snippet": (text[:60] + "…") if len(text) > 60 else text,
@@ -2141,9 +2192,8 @@ def server(input, output, session):
             text,
             ref_text,
             input.quality() or "high",
-            (input.omni_language() if input.engine() == "omnivoice" else input.language())
-            or "auto",
-            input.engine() or "qwen",
+            selected_language,
+            engine,
             speed,
             int(input.takes_per_line() or 1),
         )

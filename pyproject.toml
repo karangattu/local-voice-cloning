@@ -7,7 +7,7 @@ name = "local-voice-cloning"
 version = "0.2.0"
 description = "Local voice cloning system with Shiny UI"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "shiny>=1.0.0",
     "shinyswatch>=0.7.0",
@@ -18,14 +18,13 @@ dependencies = [
     "torch==2.11.0",
     "torchaudio==2.11.0",
     "librosa>=0.11.0",
-    "mlx-audio==0.5.0",
+    "mlx-audio==0.6.8",
     "fastapi>=0.110.0",
     "uvicorn>=0.29.0",
     "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
-omnivoice = ["omnivoice==0.2.1"]
 dev = [
     "pytest>=7.0.0",
     "pytest-mock>=3.10.0",

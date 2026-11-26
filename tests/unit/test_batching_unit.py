@@ -194,7 +194,9 @@ def test_take_one_runs_alone_and_a_perfect_take_one_skips_the_rest(
     pieces = _capture_pieces(monkeypatch)
     model = ICLModel()
     stt = SequenceSTTModel(["Hello there."])
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model, stt_loader=lambda _: stt)
+    cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen", tts_loader=lambda _: model, stt_loader=lambda _: stt
+    )
 
     cloner.clone_voice(
         sample_voice_file, "Hello there", reference_text="Hi", candidates=3, seed=10
@@ -211,7 +213,9 @@ def test_remaining_takes_run_as_one_batch_when_take_one_misses(
     pieces = _capture_pieces(monkeypatch)
     model = ICLModel()
     stt = SequenceSTTModel(["Hello their friend", "Hello there.", "Hello."])
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model, stt_loader=lambda _: stt)
+    cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen", tts_loader=lambda _: model, stt_loader=lambda _: stt
+    )
 
     cloner.clone_voice(
         sample_voice_file, "Hello there", reference_text="Hi", candidates=3, seed=10
@@ -230,7 +234,7 @@ def test_remaining_takes_run_as_one_batch_when_take_one_misses(
 def test_each_line_reuses_the_job_seeds(sample_voice_file, fake_batch):
     stt = SequenceSTTModel(["no"] * 4)
     cloner = cloner_module.LocalVoiceCloner(
-        tts_loader=lambda _: ICLModel(), stt_loader=lambda _: stt
+        engine="qwen", tts_loader=lambda _: ICLModel(), stt_loader=lambda _: stt
     )
     cloner.clone_voice(sample_voice_file, "One\nTwo", reference_text="Hi", candidates=2, seed=5)
     assert [call["seeds"] for call in fake_batch] == [[5], [6], [5], [6]]
@@ -238,7 +242,7 @@ def test_each_line_reuses_the_job_seeds(sample_voice_file, fake_batch):
 
 def test_concurrent_requests_for_one_voice_share_a_batch(sample_voice_file, fake_batch, monkeypatch):
     monkeypatch.setattr(cloner_module, "BATCH_WINDOW_SECONDS", 0.3)
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: ICLModel())
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: ICLModel())
     cloner._ensure_tts_model()
     errors: list[BaseException] = []
 
@@ -265,7 +269,7 @@ def test_concurrent_requests_for_one_voice_share_a_batch(sample_voice_file, fake
 def test_batching_can_be_turned_off(sample_voice_file, fake_batch, monkeypatch):
     monkeypatch.setattr(cloner_module, "BATCHING_ENABLED", False)
     model = ICLModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: model)
     cloner.clone_voice(sample_voice_file, "Hello", reference_text="Hi")
     assert fake_batch == []
     assert model.sequential_calls == 1
@@ -284,7 +288,7 @@ def test_closing_the_batcher_stops_its_worker():
 
 def test_unloading_shared_cloners_stops_batch_workers(sample_voice_file, fake_batch, monkeypatch):
     monkeypatch.setattr(cloner_module, "_shared_cloners", {})
-    cloner = cloner_module.get_shared_cloner("high")
+    cloner = cloner_module.get_shared_cloner("high", engine="qwen")
     cloner._tts_loader = lambda _: ICLModel()
     cloner.clone_voice(sample_voice_file, "Hello", reference_text="Hi")
     worker = cloner._batcher._thread

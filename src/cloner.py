@@ -38,14 +38,46 @@ TRAILING_OFF_PAUSE_SECONDS = 0.6
 # more natural pitch movement with no extra word errors or looping.
 QWEN_REPETITION_PENALTY = 1.2
 MAX_CANDIDATES = 5
-ENGINE_NAME = "Qwen3-TTS 1.7B"
-ENGINES = {"qwen": ENGINE_NAME, "omnivoice": "OmniVoice", "chatterbox": "Chatterbox"}
-OMNIVOICE_MODEL_ID = "k2-fsa/OmniVoice"
+DEFAULT_ENGINE = "zonos3"
+ENGINES = {
+    "zonos3": "ZONOS3-Mini",
+    "reverb": "Reverb-TTS",
+    "qwen": "Qwen3-TTS 1.7B",
+    "omnivoice": "OmniVoice",
+    "chatterbox": "Chatterbox",
+}
+ENGINE_NAME = ENGINES[DEFAULT_ENGINE]
+ZONOS3_MODEL_ID = "mlx-community/ZONOS3-Mini"
+REVERB_MODEL_ID = "nativ-community/Reverb-TTS"
+REVERB_LANGUAGE_CODES = {
+    "English": "en",
+    "German": "de",
+    "French": "fr",
+    "Spanish": "es",
+    "Italian": "it",
+    "Polish": "pl",
+    "Portuguese": "pt",
+}
+REVERB_LANGUAGES = ("auto", *REVERB_LANGUAGE_CODES.keys())
+_REVERB_LANGUAGE_LOOKUP = {
+    **{name.lower(): code for name, code in REVERB_LANGUAGE_CODES.items()},
+    **{code: code for code in REVERB_LANGUAGE_CODES.values()},
+}
+OMNIVOICE_MODEL_ID = "mlx-community/OmniVoice-bfloat16"
 CHATTERBOX_MODEL_IDS = {
-    "high": "ResembleAI/chatterbox",
-    "fast": "ResembleAI/chatterbox-turbo",
+    "high": "mlx-community/chatterbox-fp16",
+    "fast": "mlx-community/chatterbox-turbo-fp16",
 }
 CHATTERBOX_LANGUAGES = ("auto", "English")
+ENGINES_WITHOUT_TRANSCRIPT = frozenset({"zonos3", "chatterbox"})
+NATIVE_SPEED_ENGINES = frozenset({"zonos3", "reverb"})
+DEFAULT_SAMPLE_RATES = {
+    "zonos3": 44100,
+    "reverb": 24000,
+    "qwen": 24000,
+    "omnivoice": 24000,
+    "chatterbox": 24000,
+}
 ASR_MODEL_ID = "mlx-community/whisper-large-v3-turbo-asr-fp16"
 MODEL_VARIANTS = {
     "high": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
@@ -135,65 +167,24 @@ def _load_tts_model(model_id: str):
     return load_model(model_id)
 
 
-def _load_omnivoice_model(model_id: str):
-    try:
-        from omnivoice import OmniVoice
-    except ImportError as exc:
-        raise RuntimeError("OmniVoice is not installed. Run: uv sync --extra omnivoice") from exc
-    import torch
-
-    device = omnivoice_device()
-    if device == "mps":
-        # Parallel weight conversion can crash PyTorch Metal kernels (Transformers #48029).
-        os.environ["HF_DEACTIVATE_ASYNC_LOAD"] = "1"
-    return OmniVoice.from_pretrained(
-        model_id,
-        device_map=device,
-        dtype=torch.float32 if device == "cpu" else torch.float16,
-    )
-
-
-def omnivoice_device() -> str:
-    import torch
-
-    if torch.cuda.is_available():
-        return "cuda:0"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
-
-
-def chatterbox_device() -> str:
-    import torch
-
-    if torch.cuda.is_available():
-        return "cuda:0"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
-
-
-def _load_chatterbox_model(model_id: str):
-    try:
-        device = chatterbox_device()
-        if model_id == CHATTERBOX_MODEL_IDS["fast"]:
-            from chatterbox.tts_turbo import ChatterboxTurboTTS
-
-            return ChatterboxTurboTTS.from_pretrained(device=device)
-        from chatterbox.tts import ChatterboxTTS
-
-        return ChatterboxTTS.from_pretrained(device=device)
-    except ImportError as exc:
-        raise RuntimeError(
-            "Chatterbox is not installed. Install it with: pip install chatterbox-tts "
-            "(note: its pinned dependencies conflict with mlx-audio, "
-            "so a separate environment may be needed)"
-        ) from exc
+def resolve_reverb_language(language: str) -> str:
+    """Map a Reverb-TTS language name or ISO code to the code mlx-audio expects."""
+    cleaned = language.strip()
+    if not cleaned or cleaned.lower() == "auto":
+        return "None"
+    code = _REVERB_LANGUAGE_LOOKUP.get(cleaned.lower())
+    if code is None:
+        supported = ", ".join(REVERB_LANGUAGES)
+        raise ValueError(
+            f"Unsupported Reverb-TTS language '{language}'. Choose one of: {supported}."
+        )
+    return code
 
 
 def validate_engine(engine: str) -> None:
     if engine not in ENGINES:
-        raise ValueError(f"Unknown engine '{engine}'. Choose qwen or omnivoice.")
+        choices = ", ".join(ENGINES)
+        raise ValueError(f"Unknown engine '{engine}'. Choose one of: {choices}.")
 
 
 def _load_icl_reference(path: str | Path, sample_rate: int):
@@ -412,41 +403,35 @@ class LocalVoiceCloner:
     def __init__(
         self,
         quality: str = "high",
-        sample_rate: int = 24000,
+        sample_rate: int | None = None,
         tts_loader: Callable[[str], Any] | None = None,
         stt_loader: Callable[[str], Any] | None = None,
-        engine: str = "qwen",
+        engine: str = DEFAULT_ENGINE,
     ) -> None:
         validate_engine(engine)
+        qwen_model_id = model_id_for_quality(quality)
         self.engine = engine
         self.quality = quality
-        self.model_id = model_id_for_quality(quality)
-        if engine == "omnivoice":
+        if engine == "zonos3":
+            self.model_id = ZONOS3_MODEL_ID
+        elif engine == "reverb":
+            self.model_id = REVERB_MODEL_ID
+        elif engine == "omnivoice":
             self.model_id = OMNIVOICE_MODEL_ID
         elif engine == "chatterbox":
             self.model_id = CHATTERBOX_MODEL_IDS[quality]
-        self.sample_rate = sample_rate
-        if engine == "qwen":
-            self.device = detect_device()
-        elif engine == "chatterbox":
-            self.device = chatterbox_device()
         else:
-            self.device = omnivoice_device()
+            self.model_id = qwen_model_id
+        self.sample_rate = DEFAULT_SAMPLE_RATES[engine] if sample_rate is None else sample_rate
+        self.device = detect_device()
         self.engine_name = ENGINES[engine]
-        if tts_loader is not None:
-            self._tts_loader = tts_loader
-        elif engine == "qwen":
-            self._tts_loader = _load_tts_model
-        elif engine == "omnivoice":
-            self._tts_loader = _load_omnivoice_model
-        else:
-            self._tts_loader = _load_chatterbox_model
+        self._tts_loader = tts_loader or _load_tts_model
         self._stt_loader = stt_loader or _load_stt_model
         self._tts_model: Any | None = None
         self._stt_model: Any | None = None
         self._model_lock = threading.Lock()
-        # One lock per loaded model: MLX/PyTorch inference never runs twice at
-        # once on the same weights, even when requests arrive in parallel.
+        # One lock per loaded model: MLX inference never runs twice at once on
+        # the same weights, even when requests arrive in parallel.
         self._tts_lock = threading.Lock()
         self._stt_lock = threading.Lock()
         self._reference_cache = _ReferenceCache()
@@ -464,13 +449,13 @@ class LocalVoiceCloner:
             with self._model_lock:
                 if self._tts_model is None:
                     self._tts_model = _load_model(self._tts_loader, self.model_id)
-                    if self.engine == "omnivoice":
-                        attr = "sampling_rate"
-                    elif self.engine == "chatterbox":
-                        attr = "sr"
-                    else:
-                        attr = "sample_rate"
-                    self.sample_rate = int(getattr(self._tts_model, attr, self.sample_rate))
+                    rate = (
+                        getattr(self._tts_model, "sample_rate", None)
+                        or getattr(self._tts_model, "sampling_rate", None)
+                        or getattr(self._tts_model, "sr", None)
+                    )
+                    if rate is not None:
+                        self.sample_rate = int(rate)
         return self._tts_model
 
     def _ensure_stt_model(self):
@@ -578,27 +563,48 @@ class LocalVoiceCloner:
         speed: float,
         language: str,
         repetition_penalty: float,
+        zonos_text_normalization: bool = False,
     ) -> list[Any]:
-        if self.engine == "chatterbox":
-            wav = tts_model.generate(segment, audio_prompt_path=str(ref_path))
-            if hasattr(wav, "detach"):
-                wav = wav.detach().cpu().numpy()
-            return [
-                SimpleNamespace(
-                    audio=np.asarray(wav),
-                    sample_rate=int(getattr(tts_model, "sr", self.sample_rate)),
+        if self.engine == "zonos3":
+            return list(
+                tts_model.generate(
+                    text=segment,
+                    ref_audio=str(ref_path),
+                    speed=speed,
+                    text_normalization=zonos_text_normalization,
                 )
-            ]
-        if self.engine == "omnivoice":
-            audio = tts_model.generate(
-                text=segment,
-                ref_audio=str(ref_path),
-                ref_text=transcript,
-                speed=speed,
-                language=None if language == "auto" else language,
-                num_step=32 if self.quality == "high" else 16,
             )
-            return [SimpleNamespace(audio=piece, sample_rate=self.sample_rate) for piece in audio]
+        if self.engine == "reverb":
+            lang_code = resolve_reverb_language(language)
+            return list(
+                tts_model.generate(
+                    text=segment,
+                    ref_audio=str(ref_path),
+                    ref_text=transcript,
+                    lang_code=lang_code,
+                    language=lang_code,
+                    speed=speed,
+                    num_steps=32 if self.quality == "high" else 16,
+                    ref_audio_max_duration_s=MAX_REFERENCE_SECONDS + 1.0,
+                )
+            )
+        if self.engine == "chatterbox":
+            return list(
+                tts_model.generate(
+                    text=segment,
+                    ref_audio=str(ref_path),
+                )
+            )
+        if self.engine == "omnivoice":
+            return list(
+                tts_model.generate(
+                    text=segment,
+                    ref_audio=str(ref_path),
+                    ref_text=transcript,
+                    language="None" if language == "auto" else language,
+                    num_steps=32 if self.quality == "high" else 16,
+                )
+            )
         if ref_audio is not None:
             # Call the cloning path directly: generate() raises the penalty to 1.5.
             return list(
@@ -723,6 +729,8 @@ class LocalVoiceCloner:
                 f"Unsupported Chatterbox language '{language}'. "
                 "Chatterbox supports English only ('auto' or 'English')."
             )
+        if self.engine == "reverb":
+            resolve_reverb_language(language)
 
         notify = progress_callback or (lambda _stage: None)
         notify("prepare")
@@ -738,7 +746,7 @@ class LocalVoiceCloner:
 
             given = reference_text.strip() or sidecar_transcript(reference_audio_path)
             transcript = given or cached.transcript or ""
-            if self.engine != "chatterbox":
+            if self.engine not in ENGINES_WITHOUT_TRANSCRIPT:
                 if not transcript:
                     transcript = self._asr_transcript(cached)
                 elif given and cached.truncated:
@@ -811,6 +819,7 @@ class LocalVoiceCloner:
                                 speed,
                                 language,
                                 repetition_penalty,
+                                zonos_text_normalization=normalize_text and not normalize,
                             )
                     if not takes:
                         continue
@@ -840,7 +849,7 @@ class LocalVoiceCloner:
                     piece = trim_silence(
                         piece, sample_rate, threshold_db=-70.0, padding_seconds=0.0
                     )
-                    if self.engine != "omnivoice" and speed != 1.0 and len(piece):
+                    if self.engine not in NATIVE_SPEED_ENGINES and speed != 1.0 and len(piece):
                         piece = time_stretch(piece, sample_rate, rate=speed)
                     pieces.append((piece, pause))
             generated = join_with_room_tone(pieces, sample_rate)
@@ -870,7 +879,7 @@ def shared_queue_stats() -> dict[str, dict[str, Any]]:
     return {f"{engine}:{quality}": c.queue_stats() for (engine, quality), c in cloners.items()}
 
 
-def get_shared_cloner(quality: str = "high", engine: str = "qwen") -> LocalVoiceCloner:
+def get_shared_cloner(quality: str = "high", engine: str = DEFAULT_ENGINE) -> LocalVoiceCloner:
     validate_engine(engine)
     model_id_for_quality(quality)
     key = (engine, quality)
@@ -880,7 +889,7 @@ def get_shared_cloner(quality: str = "high", engine: str = "qwen") -> LocalVoice
         return _shared_cloners[key]
 
 
-def is_shared_cloner_loaded(quality: str | None = None, engine: str = "qwen") -> bool:
+def is_shared_cloner_loaded(quality: str | None = None, engine: str = DEFAULT_ENGINE) -> bool:
     if quality is not None:
         cloner = _shared_cloners.get((engine, quality))
         return bool(cloner and cloner.model_loaded)

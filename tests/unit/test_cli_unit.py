@@ -11,6 +11,7 @@ def test_parse_args_defaults():
     assert args.text == "Test speech"
     assert args.output == "output.wav"
     assert args.speed == 1.0
+    assert args.engine == "zonos3"
     assert args.quality == "high"
     assert args.language == "auto"
     assert args.steps is None
@@ -76,7 +77,13 @@ def test_parse_args_requires_reference_and_text_unless_warmup():
 
 @pytest.mark.parametrize(
     ("engine", "include_transcriber"),
-    [("qwen", True), ("omnivoice", True), ("chatterbox", False)],
+    [
+        ("zonos3", False),
+        ("reverb", True),
+        ("qwen", True),
+        ("omnivoice", True),
+        ("chatterbox", False),
+    ],
 )
 def test_main_warmup_loads_models(mocker, engine, include_transcriber):
     cloner = mocker.patch("src.cli.LocalVoiceCloner")

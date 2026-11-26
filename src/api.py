@@ -27,16 +27,24 @@ from src.cloner import (
     BATCHING_ENABLED,
     CHATTERBOX_LANGUAGES,
     CHATTERBOX_MODEL_IDS,
+    DEFAULT_ENGINE,
+    DEFAULT_SAMPLE_RATES,
     ENGINE_NAME,
     ENGINES,
+    ENGINES_WITHOUT_TRANSCRIPT,
     MAX_BATCH_SIZE,
     MAX_CANDIDATES,
     MODEL_VARIANTS,
+    OMNIVOICE_MODEL_ID,
+    REVERB_LANGUAGES,
+    REVERB_MODEL_ID,
     SUPPORTED_LANGUAGES,
+    ZONOS3_MODEL_ID,
     detect_device,
     get_shared_cloner,
     is_shared_cloner_loaded,
     model_id_for_quality,
+    resolve_reverb_language,
     shared_queue_stats,
     sidecar_transcript,
     transcribe_backend_available,
@@ -51,8 +59,8 @@ SAVED_VOICES_DIR = SERVICE_DIR / "voice_samples"
 
 app = FastAPI(
     title="Local Voice Cloning API",
-    description="Local voice cloning with Qwen3-TTS, optional OmniVoice, or optional "
-    "Chatterbox. Upload a reference voice "
+    description="Local voice cloning on Apple MLX with ZONOS3-Mini (default), Reverb-TTS, "
+    "Qwen3-TTS 1.7B, OmniVoice, or Chatterbox. Upload a reference voice "
     "sample and text; receive synthesized speech as WAV or MP3.",
     version="2.1.0",
 )
@@ -124,7 +132,9 @@ def health():
         "model_loaded": is_shared_cloner_loaded(),
         "version": {"package": PACKAGE_VERSION, "git": GIT_VERSION},
         "capabilities": {
-            "speed_control": "post-stretch (WSOLA) for qwen/chatterbox, native for omnivoice",
+            "speed_control": (
+                "native for zonos3/reverb, post-stretch (WSOLA) for qwen/omnivoice/chatterbox"
+            ),
             "candidates": f"1-{MAX_CANDIDATES} takes per line, best kept by transcript match",
             "transcribe": transcribe_backend_available(),
             "sidecar_transcripts": True,
@@ -145,18 +155,37 @@ def queue():
 
 @app.get("/info")
 def info():
-    """Report engine defaults without forcing either model checkpoint to load."""
+    """Report engine defaults without forcing any model checkpoint to load."""
     return {
         "engine": ENGINE_NAME,
+        "default_engine": DEFAULT_ENGINE,
         "engines": ENGINES,
-        "omnivoice": {"model": "k2-fsa/OmniVoice", "quality_steps": {"high": 32, "fast": 16},
-                      "languages": "600+; use a language name, code, or auto"},
-        "chatterbox": {"models": dict(sorted(CHATTERBOX_MODEL_IDS.items())),
-                       "quality_models": {"high": "Chatterbox full (English)",
-                                          "fast": "Chatterbox-Turbo (English)"},
-                       "languages": list(CHATTERBOX_LANGUAGES)},
+        "zonos3": {
+            "model": ZONOS3_MODEL_ID,
+            "sample_rate": DEFAULT_SAMPLE_RATES["zonos3"],
+            "languages": "43 languages (auto-detected)",
+        },
+        "reverb": {
+            "model": REVERB_MODEL_ID,
+            "quality_steps": {"high": 32, "fast": 16},
+            "sample_rate": DEFAULT_SAMPLE_RATES["reverb"],
+            "languages": list(REVERB_LANGUAGES),
+        },
+        "omnivoice": {
+            "model": OMNIVOICE_MODEL_ID,
+            "quality_steps": {"high": 32, "fast": 16},
+            "languages": "600+; use a language name, code, or auto",
+        },
+        "chatterbox": {
+            "models": dict(sorted(CHATTERBOX_MODEL_IDS.items())),
+            "quality_models": {
+                "high": "Chatterbox full MLX FP16 (English)",
+                "fast": "Chatterbox-Turbo MLX FP16 (English)",
+            },
+            "languages": list(CHATTERBOX_LANGUAGES),
+        },
         "device": detect_device(),
-        "sample_rate": 24000,
+        "sample_rate": DEFAULT_SAMPLE_RATES[DEFAULT_ENGINE],
         "default_quality": "high",
         "quality_models": dict(sorted(MODEL_VARIANTS.items())),
         "supported_languages": list(SUPPORTED_LANGUAGES),
@@ -167,10 +196,15 @@ def info():
 
 @app.post("/warmup")
 def warmup(
-    engine: Annotated[str, Form(description="Voice engine: qwen, omnivoice, or chatterbox")] = "qwen",
+    engine: Annotated[
+        str, Form(description="Voice engine: zonos3, reverb, qwen, omnivoice, or chatterbox")
+    ] = DEFAULT_ENGINE,
     quality: Annotated[
         str,
-        Form(description="Quality: Qwen BF16/8-bit; OmniVoice 32/16 steps; Chatterbox full/Turbo"),
+        Form(
+            description="Quality: ZONOS3-Mini unified; Reverb/OmniVoice 32/16 steps; "
+            "Qwen BF16/8-bit; Chatterbox full/Turbo"
+        ),
     ] = "high",
 ):
     """Fetch and load model weights outside a synthesis or transcription request."""
@@ -187,7 +221,7 @@ def warmup(
 
     cloner = get_shared_cloner(quality, engine=engine)
     try:
-        timings = cloner.warmup(include_transcriber=engine != "chatterbox")
+        timings = cloner.warmup(include_transcriber=engine not in ENGINES_WITHOUT_TRANSCRIPT)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
@@ -225,7 +259,10 @@ async def transcribe(
     reference_audio: Annotated[UploadFile, File(description="Voice sample to transcribe (wav/mp3/ogg/flac/m4a)")],
     quality: Annotated[
         str,
-        Form(description="Quality: Qwen BF16/8-bit; OmniVoice 32/16 steps; Chatterbox full/Turbo"),
+        Form(
+            description="Quality: ZONOS3-Mini unified; Reverb/OmniVoice 32/16 steps; "
+            "Qwen BF16/8-bit; Chatterbox full/Turbo"
+        ),
     ] = "high",
 ):
     quality = quality.lower().strip()
@@ -290,7 +327,10 @@ async def synthesize(
     ] = 1.0,
     quality: Annotated[
         str,
-        Form(description="Quality: Qwen BF16/8-bit; OmniVoice 32/16 steps; Chatterbox full/Turbo"),
+        Form(
+            description="Quality: ZONOS3-Mini unified; Reverb/OmniVoice 32/16 steps; "
+            "Qwen BF16/8-bit; Chatterbox full/Turbo"
+        ),
     ] = "high",
     language: Annotated[
         str,
@@ -305,7 +345,9 @@ async def synthesize(
         Form(ge=1.0, le=4.0, description="Deprecated F5-TTS option; accepted but ignored"),
     ] = 2.0,
     output_format: Annotated[str, Form(description="Output audio format: wav or mp3")] = "wav",
-    engine: Annotated[str, Form(description="Voice engine: qwen, omnivoice, or chatterbox")] = "qwen",
+    engine: Annotated[
+        str, Form(description="Voice engine: zonos3, reverb, qwen, omnivoice, or chatterbox")
+    ] = DEFAULT_ENGINE,
     candidates: Annotated[
         int,
         Form(
@@ -341,6 +383,11 @@ async def synthesize(
             status_code=422,
             detail=f"Unsupported language '{language}'.",
         )
+    if engine == "reverb":
+        try:
+            resolve_reverb_language(language)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if engine == "chatterbox" and language not in CHATTERBOX_LANGUAGES:
         raise HTTPException(
             status_code=422,

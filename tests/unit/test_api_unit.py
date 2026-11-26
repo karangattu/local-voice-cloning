@@ -35,8 +35,18 @@ def test_info():
     response = client.get("/info")
     assert response.status_code == 200
     body = response.json()
-    assert body["engine"] == "Qwen3-TTS 1.7B"
+    assert body["engine"] == "ZONOS3-Mini"
+    assert body["default_engine"] == "zonos3"
+    assert list(body["engines"]) == ["zonos3", "reverb", "qwen", "omnivoice", "chatterbox"]
+    assert body["zonos3"]["model"] == "mlx-community/ZONOS3-Mini"
+    assert body["reverb"]["model"] == "nativ-community/Reverb-TTS"
+    assert body["omnivoice"]["model"] == "mlx-community/OmniVoice-bfloat16"
+    assert body["chatterbox"]["models"] == {
+        "fast": "mlx-community/chatterbox-turbo-fp16",
+        "high": "mlx-community/chatterbox-fp16",
+    }
     assert body["device"] == "mlx"
+    assert body["sample_rate"] == 44100
     assert body["default_quality"] == "high"
     assert body["quality_models"] == {
         "fast": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
@@ -104,7 +114,7 @@ def test_synthesize_rejects_unknown_language(reference_wav):
         response = client.post(
             "/synthesize",
             files={"reference_audio": ("ref.wav", f, "audio/wav")},
-            data={"text": "Hello", "language": "Klingon"},
+            data={"text": "Hello", "engine": "qwen", "language": "Klingon"},
         )
     assert response.status_code == 422
     assert "Unsupported language" in response.json()["detail"]
@@ -185,7 +195,7 @@ def test_health_reports_version_and_capabilities():
     assert body["version"]["git"]
     capabilities = body["capabilities"]
     assert capabilities["speed_control"] == (
-        "post-stretch (WSOLA) for qwen/chatterbox, native for omnivoice"
+        "native for zonos3/reverb, post-stretch (WSOLA) for qwen/omnivoice/chatterbox"
     )
     assert capabilities["candidates"].startswith("1-5 takes per line")
     assert isinstance(capabilities["transcribe"], bool)

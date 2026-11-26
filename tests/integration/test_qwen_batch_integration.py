@@ -14,7 +14,7 @@ REF_TEXT = "A steady synthetic tone."
 
 @pytest.fixture(scope="module")
 def qwen():
-    cloner = LocalVoiceCloner("fast")
+    cloner = LocalVoiceCloner("fast", engine="qwen")
     model = cloner._ensure_tts_model()
     sr = 24000
     t = np.linspace(0, 3.0, sr * 3, endpoint=False)

@@ -196,6 +196,6 @@ def normalize_english_text(text: str) -> str:
 def should_normalize(text: str, language: str, engine: str) -> bool:
     """English rules apply to English scripts only. With auto-detect, a script
     with no non-ASCII letters is treated as English."""
-    if engine == "chatterbox" or language.lower() == "english":
+    if engine == "chatterbox" or language.lower() in ("english", "en"):
         return True
     return language == "auto" and not re.search(r"[^\x00-\x7f]", text)

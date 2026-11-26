@@ -33,6 +33,8 @@ def test_selected_listening_room_ui_contains_the_core_workflow():
         "Write your script",
         "Create audio",
         "Listen and download",
+        "ZONOS3-Mini",
+        "Reverb-TTS",
         "Qwen3-TTS 1.7B",
         "Output language",
     ):
@@ -130,7 +132,7 @@ def test_clone_voice_with_user_edited_transcript(tmp_path):
                 sample_rate=sr,
             )
 
-    cloner = LocalVoiceCloner(tts_loader=lambda _id: MockTTS())
+    cloner = LocalVoiceCloner(engine="qwen", tts_loader=lambda _id: MockTTS())
     user_edited_text = "This is a corrected reference sentence."
 
     cloner.clone_voice(

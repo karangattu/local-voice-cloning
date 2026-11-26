@@ -31,7 +31,7 @@ def sample_voice_file():
 def test_cloner_initialization():
     cloner = LocalVoiceCloner()
     assert cloner.model_loaded is False
-    assert cloner.sample_rate == 24000
+    assert cloner.sample_rate == 44100
     assert cloner.device == "mlx"
 
 
@@ -44,6 +44,6 @@ def test_clone_voice_synthesis(sample_voice_file):
         speed=1.0,
     )
     assert isinstance(result, SynthesisResult)
-    assert result.sample_rate == 24000
+    assert result.sample_rate == 44100
     assert len(result.audio) > 0
     assert result.duration_seconds > 0.3

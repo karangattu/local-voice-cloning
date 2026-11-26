@@ -41,18 +41,15 @@ class ToneTTSModel(FakeTTSModel):
         yield SimpleNamespace(audio=tone, sample_rate=self.sample_rate)
 
 
-@pytest.mark.parametrize("engine", ["qwen", "chatterbox"])
+@pytest.mark.parametrize("engine", ["qwen", "omnivoice", "chatterbox"])
 def test_speaking_pace_changes_duration_without_changing_pitch(sample_voice_file, engine):
     sr = 24000
     tone = (0.2 * np.sin(2 * np.pi * 440 * np.arange(sr) / sr)).astype(np.float32)
 
     class Model:
         sample_rate = 24000
-        sr = 24000
 
         def generate(self, *args, **kwargs):
-            if engine == "chatterbox":
-                return tone
             return iter([SimpleNamespace(audio=tone, sample_rate=sr)])
 
     cloner = cloner_module.LocalVoiceCloner(engine=engine, tts_loader=lambda _: Model())
@@ -90,7 +87,7 @@ def test_cloner_initialization_is_lazy():
         loaded_models.append(model_id)
         return FakeTTSModel()
 
-    cloner = cloner_module.LocalVoiceCloner(quality="high", tts_loader=tts_loader)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", quality="high", tts_loader=tts_loader)
 
     assert loaded_models == []
     assert cloner.model_loaded is False
@@ -102,6 +99,7 @@ def test_clone_voice_uses_reference_transcript_and_reports_real_stages(sample_vo
     stt_loads: list[str] = []
     stages: list[str] = []
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         quality="high",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda model_id: stt_loads.append(model_id),
@@ -140,6 +138,7 @@ def test_clone_voice_auto_transcribes_when_reference_text_is_missing(sample_voic
         return stt_model
 
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=stt_loader,
     )
@@ -187,6 +186,7 @@ def test_prepare_gen_text_adds_final_stop():
 def test_clone_voice_inserts_an_audible_pause_at_each_newline(sample_voice_file, monkeypatch):
     tts_model = ToneTTSModel()
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
     )
     monkeypatch.setattr(
@@ -228,7 +228,7 @@ def test_cloner_module_import_does_not_require_mlx(monkeypatch):
 
     imported = importlib.import_module("src.cloner")
 
-    assert imported.ENGINE_NAME == "Qwen3-TTS 1.7B"
+    assert imported.ENGINE_NAME == "ZONOS3-Mini"
 
 
 def test_script_segments_with_inline_pause_and_breaks():
@@ -288,6 +288,7 @@ def test_clone_voice_prefers_sidecar_transcript_over_transcription(sample_voice_
     tts_model = FakeTTSModel()
     stt_model = FakeSTTModel()
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda _model_id: stt_model,
     )
@@ -305,6 +306,7 @@ def test_clone_voice_prefers_explicit_reference_text_over_sidecar(sample_voice_f
     tts_model = FakeTTSModel()
     stt_model = FakeSTTModel()
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda _model_id: stt_model,
     )
@@ -319,6 +321,7 @@ def test_reference_cache_skips_reload_and_retranscription(sample_voice_file, mon
     tts_model = FakeTTSModel()
     stt_model = FakeSTTModel("Cached words.")
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda _model_id: stt_model,
     )
@@ -344,6 +347,7 @@ def test_reference_cache_reuses_transcribe_result(sample_voice_file):
     tts_model = FakeTTSModel()
     stt_model = FakeSTTModel("Shared words.")
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda _model_id: stt_model,
     )
@@ -359,6 +363,7 @@ def test_reference_cache_evicts_beyond_four_entries(tmp_path):
     tts_model = FakeTTSModel()
     stt_model = FakeSTTModel()
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda _model_id: tts_model,
         stt_loader=lambda _model_id: stt_model,
     )
@@ -382,6 +387,7 @@ def test_reference_cache_evicts_beyond_four_entries(tmp_path):
 def test_warmup_loads_models_and_reports_timing():
     loaded: list[str] = []
     cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen",
         tts_loader=lambda model_id: loaded.append(model_id) or FakeTTSModel(),
         stt_loader=lambda model_id: loaded.append(model_id) or FakeSTTModel(),
     )
@@ -401,7 +407,7 @@ def test_warmup_wraps_download_errors():
     def failing_loader(_model_id):
         raise OSError("[Errno 5] Input/output error")
 
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=failing_loader)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=failing_loader)
 
     with pytest.raises(RuntimeError, match="model download failed for") as excinfo:
         cloner.warmup()
@@ -430,7 +436,7 @@ def test_clone_voice_reseeds_each_line_with_one_job_seed(sample_voice_file, monk
         cloner_module, "seed_generators", lambda value: (seeds.append(value), real_seed(value))
     )
     model = NoiseTTSModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: model)
 
     cloner.clone_voice(sample_voice_file, "One.\nTwo.\nThree.", reference_text="Hi")
 
@@ -440,7 +446,7 @@ def test_clone_voice_reseeds_each_line_with_one_job_seed(sample_voice_file, monk
 
 def test_clone_voice_explicit_seed_is_reproducible_and_default_varies(sample_voice_file):
     model = NoiseTTSModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: model)
 
     for _ in range(2):
         cloner.clone_voice(sample_voice_file, "Hello", reference_text="Hi", seed=7)
@@ -458,7 +464,7 @@ def test_script_segments_pause_follows_line_punctuation():
 
 def test_clone_voice_spells_out_numbers_for_english(sample_voice_file):
     model = FakeTTSModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: model)
 
     cloner.clone_voice(sample_voice_file, "It costs $5 [pause 0.5s] at 3:30", reference_text="Hi")
     cloner.clone_voice(
@@ -486,14 +492,14 @@ def test_qwen_cloning_uses_configured_repetition_penalty(sample_voice_file):
             yield SimpleNamespace(audio=np.zeros(2400, dtype=np.float32), sample_rate=24000)
 
     icl_model = ICLModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: icl_model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: icl_model)
     cloner.clone_voice(sample_voice_file, "Hello", reference_text="Hi")
     assert icl_model.calls[0]["repetition_penalty"] == cloner_module.QWEN_REPETITION_PENALTY
     assert icl_model.calls[0]["ref_text"] == "Hi"
     assert icl_model.calls[0]["ref_audio"].ndim == 1
 
     plain_model = FakeTTSModel()
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: plain_model)
+    cloner = cloner_module.LocalVoiceCloner(engine="qwen", tts_loader=lambda _: plain_model)
     cloner.clone_voice(sample_voice_file, "Hello", reference_text="Hi", repetition_penalty=1.3)
     assert plain_model.calls[0]["repetition_penalty"] == 1.3
 
@@ -531,7 +537,9 @@ def test_best_of_n_keeps_take_whose_transcript_matches(sample_voice_file, monkey
     pieces = _capture_pieces(monkeypatch)
     model = TakeTTSModel()
     stt = SequenceSTTModel(["Hello their friend", "Hello there.", "Hello."])
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model, stt_loader=lambda _: stt)
+    cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen", tts_loader=lambda _: model, stt_loader=lambda _: stt
+    )
 
     cloner.clone_voice(sample_voice_file, "Hello there", reference_text="Hi", candidates=3)
 
@@ -545,7 +553,7 @@ def test_best_of_n_seeds_takes_differently(sample_voice_file, monkeypatch):
     monkeypatch.setattr(cloner_module, "seed_generators", seeds.append)
     stt = SequenceSTTModel(["no", "no", "no", "no"])
     cloner = cloner_module.LocalVoiceCloner(
-        tts_loader=lambda _: TakeTTSModel(), stt_loader=lambda _: stt
+        engine="qwen", tts_loader=lambda _: TakeTTSModel(), stt_loader=lambda _: stt
     )
     cloner.clone_voice(sample_voice_file, "One\nTwo", reference_text="Hi", candidates=2, seed=10)
     assert seeds == [10, 11, 10, 11]
@@ -575,7 +583,9 @@ def long_voice_file(tmp_path):
 def test_full_recording_transcript_is_replaced_when_clip_was_cut(long_voice_file):
     model = FakeTTSModel()
     stt = FakeSTTModel("Only the first few words.")
-    cloner = cloner_module.LocalVoiceCloner(tts_loader=lambda _: model, stt_loader=lambda _: stt)
+    cloner = cloner_module.LocalVoiceCloner(
+        engine="qwen", tts_loader=lambda _: model, stt_loader=lambda _: stt
+    )
     full = " ".join(["word"] * 40)
 
     cloner.clone_voice(long_voice_file, "Hello", reference_text=full)
@@ -589,7 +599,9 @@ def test_full_recording_transcript_is_replaced_when_clip_was_cut(long_voice_file
 def test_given_transcript_is_kept_when_clip_was_not_cut(sample_voice_file):
     model = FakeTTSModel()
     cloner = cloner_module.LocalVoiceCloner(
-        tts_loader=lambda _: model, stt_loader=lambda _: pytest.fail("no transcription needed")
+        engine="qwen",
+        tts_loader=lambda _: model,
+        stt_loader=lambda _: pytest.fail("no transcription needed"),
     )
     full = " ".join(["word"] * 40)
     cloner.clone_voice(sample_voice_file, "Hello", reference_text=full)

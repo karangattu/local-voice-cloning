@@ -5,18 +5,23 @@ from pathlib import Path
 from src.audio_utils import save_audio
 from src.cloner import (
     CHATTERBOX_LANGUAGES,
+    DEFAULT_ENGINE,
     ENGINES,
+    ENGINES_WITHOUT_TRANSCRIPT,
     MAX_CANDIDATES,
     SUPPORTED_LANGUAGES,
     LocalVoiceCloner,
+    resolve_reverb_language,
 )
 
 API_DOCS = """# Agent CLI and REST API reference
 
 ## CLI
 uv run python -m src.cli --reference voice_sample.wav --text "Hello" --output output.wav
-Flags: --quality (high|fast), --language (auto by default; English only for chatterbox),
---engine (qwen|omnivoice|chatterbox), --ref-text, --candidates (1-5), --seed, --warmup.
+Flags: --quality (high|fast), --language (auto by default; English only for chatterbox;
+English/German/French/Spanish/Italian/Polish/Portuguese for reverb),
+--engine (zonos3|reverb|qwen|omnivoice|chatterbox, default: zonos3), --ref-text,
+--candidates (1-5), --seed, --warmup.
 
 ## REST API
 Start on loopback: uv run uvicorn src.api:app --port 8001 (OpenAPI at /docs)
@@ -45,11 +50,13 @@ Env vars: VOICE_BATCHING=0 (disable), VOICE_BATCH_WINDOW_MS=50, VOICE_MAX_BATCH_
 When ref_text is empty, a <stem>.json file next to the reference audio (or in
 voice_samples/<name>.json for matching uploaded filenames) supplies {"transcript": "..."}.
 
-## Optional engines
-- OmniVoice (600+ languages): uv sync --extra omnivoice
-- Chatterbox (English): install chatterbox-tts in a separate venv (pins torch==2.6.0,
-  torchaudio==2.6.0, transformers==5.2.0). If loading fails with TypeError on NoneType,
-  run pip install "setuptools<81". Restore the default env with uv sync.
+## Built-in Apple MLX engines
+All engines run natively via Apple MLX out of the box (no optional extras or separate venvs):
+- ZONOS3-Mini (default): 44.1 kHz, 43 languages, no reference transcript required.
+- Reverb-TTS: 24 kHz, 7 European languages (en, de, fr, es, it, pl, pt), 32/16 steps.
+- Qwen3-TTS 1.7B: 24 kHz, 10 languages, BF16/8-bit with batched multi-take support.
+- OmniVoice: 24 kHz, 600+ languages, 32/16 steps.
+- Chatterbox: 24 kHz, English, full/Turbo (reference clips > 5s recommended for Turbo).
 """
 
 
@@ -99,13 +106,13 @@ def parse_args(args=None):
         default=1.0,
         help=argparse.SUPPRESS,
     )
-    parser.add_argument("--engine", choices=ENGINES, default="qwen")
+    parser.add_argument("--engine", choices=ENGINES, default=DEFAULT_ENGINE)
     parser.add_argument(
         "--quality",
         choices=["high", "fast"],
         default="high",
-        help="Quality: Qwen BF16/8-bit; OmniVoice 32/16 diffusion steps; "
-        "Chatterbox full/Turbo.",
+        help="Quality: ZONOS3-Mini unified; Reverb/OmniVoice 32/16 diffusion steps; "
+        "Qwen BF16/8-bit; Chatterbox full/Turbo.",
     )
     parser.add_argument(
         "--language",
@@ -155,6 +162,11 @@ def parse_args(args=None):
         parser.error("--reference and --text are required unless --warmup or --api-docs is given")
     if parsed.engine == "qwen" and parsed.language not in SUPPORTED_LANGUAGES:
         parser.error(f"Unsupported Qwen language: {parsed.language}")
+    if parsed.engine == "reverb":
+        try:
+            resolve_reverb_language(parsed.language)
+        except ValueError as exc:
+            parser.error(str(exc))
     if parsed.engine == "chatterbox" and parsed.language not in CHATTERBOX_LANGUAGES:
         parser.error(
             f"Unsupported Chatterbox language: {parsed.language}. "
@@ -167,7 +179,7 @@ def run_warmup(args) -> None:
     cloner = LocalVoiceCloner(quality=args.quality, engine=args.engine)
     print(f"Warming up {cloner.engine_name} ({args.quality}) on {cloner.device}...")
     try:
-        timings = cloner.warmup(include_transcriber=args.engine != "chatterbox")
+        timings = cloner.warmup(include_transcriber=args.engine not in ENGINES_WITHOUT_TRANSCRIPT)
     except (OSError, RuntimeError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

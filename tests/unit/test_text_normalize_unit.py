@@ -83,6 +83,7 @@ def test_normalize_english_text(text, spoken):
 
 def test_should_normalize_only_english_scripts():
     assert should_normalize("Hello 5", "English", "qwen")
+    assert should_normalize("Hello 5", "en", "reverb")
     assert should_normalize("Hello 5", "auto", "qwen")
     assert not should_normalize("Café à 5 euros", "auto", "qwen")
     assert not should_normalize("Hola 5", "Spanish", "qwen")
