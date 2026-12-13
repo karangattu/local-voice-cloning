@@ -308,15 +308,19 @@ def room_tone(audio: np.ndarray, sample_rate: int, num_samples: int, seed: int =
     # Without real pauses, the quietest frames are speech, not background noise.
     if quiet_db > np.percentile(frame_db[valid], 90) - 20.0:
         return silence
-    quiet = frames[valid & (frame_db <= quiet_db)].reshape(-1)
-    if len(quiet) < 256:
+    quiet = frames[valid & (frame_db <= quiet_db)]
+    if len(quiet) < 3:
         return silence
-    freqs, psd = signal.welch(quiet, fs=sample_rate, nperseg=min(512, len(quiet)))
+    # Analyze the frames separately. Splicing unrelated quiet moments creates
+    # broadband clicks, and averaging spreads a stray "s" over the whole pause.
+    freqs, spectra = signal.periodogram(quiet, fs=sample_rate, window="hann")
+    psd = np.median(spectra, axis=0)
     rng = np.random.default_rng(seed)
     spectrum = np.fft.rfft(rng.standard_normal(num_samples))
     shape = np.sqrt(np.interp(np.fft.rfftfreq(num_samples, 1.0 / sample_rate), freqs, psd))
     noise = np.fft.irfft(spectrum * shape, n=num_samples)
-    noise *= np.sqrt(np.mean(quiet**2)) / (np.sqrt(np.mean(noise**2)) + 1e-12)
+    floor_rms = np.sqrt(np.median(np.mean(quiet**2, axis=1)))
+    noise *= floor_rms / (np.sqrt(np.mean(noise**2)) + 1e-12)
     return noise.astype(np.float32)
 
 

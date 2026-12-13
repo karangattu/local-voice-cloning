@@ -172,6 +172,26 @@ def test_join_with_room_tone_keeps_background_noise_in_pauses():
     assert 0.5 * 0.003 < pause_rms < 2.0 * 0.003
 
 
+def test_room_tone_does_not_repeat_quiet_sibilants_in_pauses():
+    sr = 24000
+    rng = np.random.default_rng(5)
+    # A low hum with a few quiet "s" sounds among the quietest 15% of frames.
+    t = np.arange(sr) / sr
+    quiet = 0.003 * np.sin(2 * np.pi * 130 * t)
+    quiet += 0.00003 * rng.standard_normal(sr)
+    quiet[: sr // 5] += 0.001 * rng.standard_normal(sr // 5)
+    piece = np.concatenate([_make_tone(sr, 5.4), quiet]).astype(np.float32)
+    joined = join_with_room_tone([(piece, 0.0), (piece, 0.4)], sr)
+    pause = joined[len(piece) : len(piece) + int(0.4 * sr)]
+
+    # First differences emphasize hiss. The gap should resemble the steady
+    # part of the background, even when a consonant is near the noise floor.
+    steady = quiet[sr // 2 :]
+    assert np.std(np.diff(pause)) < 2 * np.std(np.diff(steady))
+    assert np.std(pause) > 0.5 * np.std(steady)
+    np.testing.assert_array_equal(joined[: len(piece) - int(0.03 * sr)], piece[: -int(0.03 * sr)])
+
+
 def test_join_with_room_tone_uses_silence_for_clean_audio():
     sr = 24000
     joined = join_with_room_tone([(_make_tone(sr, 0.2), 0.0), (_make_tone(sr, 0.2), 0.3)], sr)
